@@ -34,8 +34,8 @@ jobs:
         run: |
           mkdir -p public
           unzip -o CheckerOS_GitHubPages.zip -d extracted
-          cp extracted/index.html public/index.html
-          cp extracted/.nojekyll public/.nojekyll
+          cp extracted/CheckerOS_GitHubPages/index.html public/index.html
+          cp extracted/CheckerOS_GitHubPages/.nojekyll public/.nojekyll
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
