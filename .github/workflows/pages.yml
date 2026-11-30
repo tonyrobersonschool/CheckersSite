@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "versions/CheckerOS_v*.html"
+      - "versions/CheckerOS_v*.html.zip"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -30,19 +30,63 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Select newest CheckerOS HTML version
+      - name: Select and extract newest CheckerOS ZIP
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p public
-          latest="$(find versions -maxdepth 1 -type f -name 'CheckerOS_v*.html' | sort -V | tail -n 1)"
+          latest="$(find versions -maxdepth 1 -type f -name 'CheckerOS_v*.html.zip' | sort -V | tail -n 1)"
           if [ -z "$latest" ]; then
-            echo "No versions/CheckerOS_v*.html file was found."
-            echo "Upload your HTML files to the versions folder, named like CheckerOS_v85.html."
+            echo "No versions/CheckerOS_v*.html.zip file was found."
+            echo "Upload ZIP files named like versions/CheckerOS_v1.html.zip."
             exit 1
           fi
-          echo "Deploying: $latest"
-          cp "$latest" public/index.html
+
+          expected_html="$(basename "$latest" .zip)"
+          echo "Selected newest package: $latest"
+
+          extract_dir="$RUNNER_TEMP/checkeros_extract"
+          mkdir -p "$extract_dir"
+          unzip -q "$latest" -d "$extract_dir"
+
+          mapfile -t html_files < <(find "$extract_dir" -type f -iname '*.html' | sort)
+          if [ "${#html_files[@]}" -eq 0 ]; then
+            echo "The selected ZIP does not contain an HTML file."
+            exit 1
+          fi
+
+          selected_html=""
+          while IFS= read -r candidate; do
+            if [ "$(basename "$candidate")" = "$expected_html" ]; then
+              selected_html="$candidate"
+              break
+            fi
+          done < <(printf '%s\n' "${html_files[@]}")
+
+          if [ -z "$selected_html" ]; then
+            if [ "${#html_files[@]}" -eq 1 ]; then
+              selected_html="${html_files[0]}"
+            else
+              echo "The ZIP contains multiple HTML files and none is named $expected_html:"
+              printf '%s\n' "${html_files[@]}"
+              exit 1
+            fi
+          fi
+
+          source_dir="$(dirname "$selected_html")"
+          echo "Deploying HTML: $selected_html"
+
+          # Keep companion files beside the selected HTML available to the site.
+          cp -a "$source_dir/." public/
+          cp "$selected_html" public/index.html
+
+          if [ ! -s public/index.html ] || ! grep -qi '<html' public/index.html; then
+            echo "The extracted HTML does not look like a valid HTML page."
+            exit 1
+          fi
+
           touch public/.nojekyll
+          echo "Successfully prepared public/index.html from $latest"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
