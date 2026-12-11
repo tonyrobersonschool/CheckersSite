@@ -4,8 +4,8 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "versions/CheckerOS_v*.html"
       - "versions/CheckerOS_v*.html.zip"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -30,42 +30,58 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Select and prepare newest CheckerOS version
+      - name: Select and extract newest CheckerOS ZIP
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p public
-          latest="$(find versions -maxdepth 1 -type f \( -name 'CheckerOS_v*.html' -o -name 'CheckerOS_v*.html.zip' \) | sort -V | tail -n 1)"
+          latest="$(find versions -maxdepth 1 -type f -name 'CheckerOS_v*.html.zip' | sort -V | tail -n 1)"
           if [ -z "$latest" ]; then
-            echo "No versions/CheckerOS_v*.html or .html.zip file was found."
+            echo "No versions/CheckerOS_v*.html.zip file was found."
+            echo "Upload ZIP files named like versions/CheckerOS_v1.html.zip."
             exit 1
           fi
 
+          expected_html="$(basename "$latest" .zip)"
           echo "Selected newest package: $latest"
-          if [[ "$latest" == *.zip ]]; then
-            expected_html="$(basename "$latest" .zip)"
-            extract_dir="$RUNNER_TEMP/checkeros_extract"
-            mkdir -p "$extract_dir"
-            unzip -q "$latest" -d "$extract_dir"
-            selected_html="$(find "$extract_dir" -type f -name "$expected_html" -print -quit)"
-            if [ -z "$selected_html" ]; then
-              html_count="$(find "$extract_dir" -type f -iname '*.html' | wc -l | tr -d ' ')"
-              if [ "$html_count" -eq 1 ]; then
-                selected_html="$(find "$extract_dir" -type f -iname '*.html' -print -quit)"
-              else
-                echo "The ZIP must contain $expected_html, or exactly one HTML file."
-                exit 1
-              fi
-            fi
-            source_dir="$(dirname "$selected_html")"
-            cp -a "$source_dir/." public/
-            cp "$selected_html" public/index.html
-          else
-            cp "$latest" public/index.html
+
+          extract_dir="$RUNNER_TEMP/checkeros_extract"
+          mkdir -p "$extract_dir"
+          unzip -q "$latest" -d "$extract_dir"
+
+          mapfile -t html_files < <(find "$extract_dir" -type f -iname '*.html' | sort)
+          if [ "${#html_files[@]}" -eq 0 ]; then
+            echo "The selected ZIP does not contain an HTML file."
+            exit 1
           fi
 
+          selected_html=""
+          while IFS= read -r candidate; do
+            if [ "$(basename "$candidate")" = "$expected_html" ]; then
+              selected_html="$candidate"
+              break
+            fi
+          done < <(printf '%s\n' "${html_files[@]}")
+
+          if [ -z "$selected_html" ]; then
+            if [ "${#html_files[@]}" -eq 1 ]; then
+              selected_html="${html_files[0]}"
+            else
+              echo "The ZIP contains multiple HTML files and none is named $expected_html:"
+              printf '%s\n' "${html_files[@]}"
+              exit 1
+            fi
+          fi
+
+          source_dir="$(dirname "$selected_html")"
+          echo "Deploying HTML: $selected_html"
+
+          # Keep companion files beside the selected HTML available to the site.
+          cp -a "$source_dir/." public/
+          cp "$selected_html" public/index.html
+
           if [ ! -s public/index.html ] || ! grep -qi '<html' public/index.html; then
-            echo "The selected HTML does not look like a valid page."
+            echo "The extracted HTML does not look like a valid HTML page."
             exit 1
           fi
 
